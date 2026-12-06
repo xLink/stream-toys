@@ -98,6 +98,7 @@
           <div class="flex">
             <input
               id="searchInputTop"
+              ref="searchInput"
               v-model="searchText"
               placeholder="Search Pokémon..."
               class="w-full mb-2 text-white p-2 rounded bg-slate-800 ring-transparent focus:ring-0 focus:ring-offset-0 "
@@ -213,6 +214,7 @@
           <div class="flex">
             <input
               id="searchInput"
+              ref="searchInput"
               v-model="searchText"
               placeholder="Search Pokémon..."
               class="w-full mb-2 text-white p-2 rounded bg-slate-800 ring-transparent focus:ring-0 focus:ring-offset-0 "
@@ -306,7 +308,8 @@ export default {
     },
 
     handleKeydown(e) {
-      if (!e.key || this.inputDisabled) {
+      // spectators have no search input or piece controls; leave the keyboard alone
+      if (!e.key || this.inputDisabled || this.readOnly) {
         return;
       }
       let key = e?.key.toLowerCase();
@@ -319,25 +322,23 @@ export default {
 
       if (this.search) {
         if (key === 'escape') {
-          document.getElementById('searchInput')?.blur();
+          this.$refs.searchInput?.blur();
         }
         if (e.ctrlKey && key === 'f') {
-          document.getElementById('searchInput')?.focus();
-          
+          e.preventDefault();
+          this.focusSearch();
         }
         return;
       }
 
       e.preventDefault();
-      
+
       // detect ctrl + f for search
       if (e.ctrlKey && key === 'f') {
         this.search = true;
-        setTimeout(() => {
-          document.getElementById('searchInput')?.focus();
-        }, 100);
+        this.$nextTick(() => this.focusSearch());
         return;
-      }   
+      }
 
       // detect ctrl + z for undo
       if (e.ctrlKey && key === 'z') {
@@ -363,6 +364,13 @@ export default {
           this.$store.dispatch('tetrismp/setPieceSelection', parseInt(key) - 1);
         }
       }
+    },
+
+    // the search input is rendered above or below the board depending on boardStatsPosition
+    focusSearch() {
+      const input = this.$refs.searchInput;
+      input?.focus();
+      input?.select();
     },
 
     clearBoard() {

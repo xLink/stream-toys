@@ -310,13 +310,12 @@ export default {
       }
 
       if (this.search) {
-        if (key === 'Escape') {
-          this.search = false;
-          this.searchText = '';
+        if (key === 'escape') {
+          document.getElementById('searchInput')?.blur();
         }
         if (e.ctrlKey && key === 'f') {
+          e.preventDefault();
           document.getElementById('searchInput')?.focus();
-          
         }
         return;
       }

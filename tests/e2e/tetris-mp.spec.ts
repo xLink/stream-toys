@@ -70,4 +70,39 @@ test.describe('Tetris MP', () => {
     await page.waitForURL(/\/tetris-mp\/[a-f0-9-]+/, { timeout: 10000 });
     await expect(page.locator('[data-testid="cell-0-0"]')).toBeVisible({ timeout: 10000 });
   });
+
+  test.describe('keybinds', () => {
+    for (const position of ['top', 'bottom']) {
+      test(`ctrl+f focuses the search input (stats ${position})`, async ({ page }) => {
+        await loginAsPlayer1(page);
+        await page.addInitScript(([key, pos]) => {
+          localStorage.setItem(key, JSON.stringify({ boardStatsPosition: pos }));
+        }, [`tetrismp-${TETRIS_ROOM_ID}-settings`, position]);
+        await page.goto(`/tetris-mp/${TETRIS_ROOM_ID}`);
+        await page.waitForSelector('[data-testid="cell-0-0"]', { timeout: 10000 });
+
+        const search = page.getByPlaceholder('Search Pokémon...');
+        await expect(search).toHaveCount(1);
+
+        await page.keyboard.press('Control+f');
+        await expect(search).toBeFocused();
+
+        // typing goes into the input and dims non-matching cells
+        const firstName = await page.locator('[data-testid="cell-0-0"]').getAttribute('data-pokemon');
+        await page.keyboard.type(firstName!);
+        await expect(search).toHaveValue(firstName!);
+        await expect(page.locator('[data-testid="cell-0-0"]')).not.toHaveClass(/opacity-30/);
+        await expect(page.locator('[data-testid^="cell-"].opacity-30').first()).toBeVisible();
+
+        // escape leaves the search and clears it
+        await page.keyboard.press('Escape');
+        await expect(search).not.toBeFocused();
+        await expect(search).toHaveValue('');
+
+        // ctrl+f works again afterwards
+        await page.keyboard.press('Control+f');
+        await expect(search).toBeFocused();
+      });
+    }
+  });
 });
