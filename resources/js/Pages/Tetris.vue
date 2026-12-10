@@ -34,7 +34,23 @@
         @disconnect="$store.dispatch('archipelago/disconnect')"
       />
       <Options v-show="showOptions" />
-      <Board :pokedexData="pokedexData" :inputDisabled="showOptions || showAPPanel" :lastSeenPokemon="apEnabled ? apLastSeen : ''" :apSeen="apEnabled ? apSeen : []" :apCaught="apEnabled ? apCaught : []" />
+      <Teleport to="body" :disabled="!boardPopout">
+        <div
+          :class="boardPopout
+            ? 'fixed inset-0 z-50 bg-slate-900 flex flex-col'
+            : 'flex flex-col'"
+        >
+          <Board
+            :pokedexData="pokedexData"
+            :board-popout="boardPopout"
+            :inputDisabled="!boardPopout && (showOptions || showAPPanel)"
+            :lastSeenPokemon="apEnabled ? apLastSeen : ''"
+            :apSeen="apEnabled ? apSeen : []"
+            :apCaught="apEnabled ? apCaught : []"
+            @toggle-popout="boardPopout = !boardPopout"
+          />
+        </div>
+      </Teleport>
     </div>
   </Layout>
 </template>
@@ -63,10 +79,14 @@ export default {
       showAPPanel: false,
       username: '',
       wsState: 'disconnected',
+      boardPopout: false,
     }
   },
 
   mounted() {
+    this.boardPopout = window.location.hash === '#popout';
+    window.addEventListener('hashchange', this.onHashChange);
+
     if (window.Echo?.connector?.pusher) {
       const pusher = window.Echo.connector.pusher;
       this.wsState = pusher.connection?.state || 'disconnected';
@@ -102,9 +122,27 @@ export default {
   },
 
   beforeUnmount() {
+    window.removeEventListener('hashchange', this.onHashChange);
     if (this.apEnabled) {
       this.$store.dispatch('archipelago/cleanup');
     }
+  },
+
+  methods: {
+    onHashChange() {
+      this.boardPopout = window.location.hash === '#popout';
+    },
+  },
+
+  watch: {
+    // keep #popout in the url so a refresh (or an OBS browser source) opens straight into the popped out board
+    boardPopout(val) {
+      if (val) {
+        history.replaceState(null, '', '#popout');
+      } else {
+        history.replaceState(null, '', window.location.pathname + window.location.search);
+      }
+    },
   },
 
   computed: {

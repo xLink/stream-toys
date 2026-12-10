@@ -30,3 +30,25 @@ test('tetris index returns inertia page with pokedex data', function () {
         ->has('pokedexData')
     );
 });
+
+test('tetris test board loads without a shape', function () {
+    $this->get('/tetris/test')
+        ->assertStatus(200)
+        ->assertInertia(fn ($page) => $page
+            ->component('Tetris/TestBoard', false)
+            ->where('shape', null)
+            ->where('shapes', ['triangle', 'diamond', 'donut', 'crazy'])
+            ->where('perRow', 15)
+            ->where('seed', 42)
+        );
+});
+
+test('tetris test board loads each known shape', function (string $shape) {
+    $this->get('/tetris/test/' . $shape)
+        ->assertStatus(200)
+        ->assertInertia(fn ($page) => $page->where('shape', $shape));
+})->with(['triangle', 'diamond', 'donut', 'crazy']);
+
+test('tetris test board 404s for an unknown shape', function () {
+    $this->get('/tetris/test/hexagon')->assertStatus(404);
+});

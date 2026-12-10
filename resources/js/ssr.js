@@ -13,10 +13,11 @@ import { FontAwesomeIcon, FontAwesomeLayers } from '@fortawesome/vue-fontawesome
 import {
   faBars, faBarsStaggered, faRetweet, faFloppyDisk, faArrowsRotate,
   faTrash as fasTrash, 
+  faGhost,
 } from '@fortawesome/free-solid-svg-icons';
 
 library.add(
-  faRetweet, faBars, faBarsStaggered, faFloppyDisk, faArrowsRotate, fasTrash
+  faRetweet, faBars, faBarsStaggered, faFloppyDisk, faArrowsRotate, fasTrash, faGhost
 );
 
 const appName = import.meta.env.VITE_APP_NAME || 'Laravel';

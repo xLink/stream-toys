@@ -192,8 +192,41 @@ class TetrisMPController extends Controller
         ], 200);
     }
 
+    /**
+     * Only the room owner or a player who has joined may write to a room.
+     * Returns an error response to send back, or null when allowed.
+     */
+    private function denyUnlessRoomMember(Room $room): ?JsonResponse
+    {
+        if (!auth()->check()) {
+            return response()->json(['message' => 'Authentication required'], 401);
+        }
+
+        $userId = auth()->id();
+        if ((string) $room->user_id === (string) $userId) {
+            return null;
+        }
+
+        if (!$room->players()->where('user_id', $userId)->exists()) {
+            return response()->json(['message' => 'You are not a player in this room'], 403);
+        }
+
+        return null;
+    }
+
     public function postSaveRoom(Room $room, Request $request)
     {
+        if ($denied = $this->denyUnlessRoomMember($room)) {
+            return $denied;
+        }
+
+        $isOwner = (string) $room->user_id === (string) auth()->id();
+
+        // only the owner can reset the board for everyone
+        if ($request->input('clearAll') === 'true' && !$isOwner) {
+            return response()->json(['message' => 'Only the room owner can clear the board'], 403);
+        }
+
         $validator = Validator::make($request->all(), [
             'name'                 => 'required|string',
             'seed'                 => 'required|string',
@@ -221,26 +254,38 @@ class TetrisMPController extends Controller
         $trackedCells = json_decode($data['trackedCells'], true) ?? [];
         $pokedex      = json_decode($data['pokedex'], true) ?? [];
 
-        $room->name           = $data['name'];
-        $room->seed           = $data['seed'];
-        $room->mode           = $data['mode'];
-        $room->dexes          = $pokedex;
-        $room->selection_type = $data['selectionType'];
-        $room->extraOptions   = [
-            'perRow'               => $data['perRow'],
-            'tetriminosToGenerate' => $data['tetriminosToGenerate'],
-            'sort'                 => $data['sort'],
-            'perPlayer'            => $data['perPlayer'] === 'true',
-            'showGridCoords'       => $request->input('showGridCoords', 'true'),
-            'cellSize'             => (int) $request->input('cellSize', 60),
-            'cellSpacing'          => (int) $request->input('cellSpacing', 1),
-            'boardStatsPosition'   => $request->input('boardStatsPosition', 'top'),
-            'shuffleBlanks'        => $request->input('shuffleBlanks', 'false') === 'true',
-            'blankRows'            => $request->input('blankRows', 'false') === 'true',
-            'colorBlanks'          => $request->input('colorBlanks', 'false') === 'true',
-            'uniquePieces'         => $request->input('uniquePieces', 'false') === 'true',
-        ];
-        $room->save();
+        // room settings are owner-only: other players' saves still send them (their client mirrors the room),
+        // but they are ignored so a player can't rename the room, reshuffle the board or change the rules
+        $boardChanged = false;
+        if ($isOwner) {
+            // a new seed, pokedex or selection type reshuffles the board or changes piece shapes, so existing ghosts are stale
+            $boardChanged = (string) $room->seed !== (string) $data['seed']
+                || array_values($room->dexes ?? []) !== array_values($pokedex)
+                || (string) $room->selection_type !== (string) $data['selectionType'];
+
+            $room->name           = $data['name'];
+            $room->seed           = $data['seed'];
+            $room->mode           = $data['mode'];
+            $room->dexes          = $pokedex;
+            $room->selection_type = $data['selectionType'];
+            $room->extraOptions   = [
+                'perRow'               => $data['perRow'],
+                'tetriminosToGenerate' => $data['tetriminosToGenerate'],
+                'sort'                 => $data['sort'],
+                'perPlayer'            => $data['perPlayer'] === 'true',
+                'showGridCoords'       => $request->input('showGridCoords', 'true'),
+                'cellSize'             => (int) $request->input('cellSize', 60),
+                'cellSpacing'          => (int) $request->input('cellSpacing', 1),
+                'boardStatsPosition'   => $request->input('boardStatsPosition', 'top'),
+                'shuffleBlanks'        => $request->input('shuffleBlanks', 'false') === 'true',
+                'blankRows'            => $request->input('blankRows', 'false') === 'true',
+                'colorBlanks'          => $request->input('colorBlanks', 'false') === 'true',
+                'uniquePieces'         => $request->input('uniquePieces', 'false') === 'true',
+            ];
+            $room->save();
+        } else {
+            $room->touch();
+        }
 
         $now = now();
 
@@ -307,13 +352,23 @@ class TetrisMPController extends Controller
             RoomPiece::insert($pieces);
         }
 
+        // board reset or reshuffle wipes everyone's ghost pieces too
+        $clearGhosts = $clearAll || $boardChanged;
+        if ($clearGhosts) {
+            $room->pieces()->where('section', 'ghost')->delete();
+        }
+
         broadcast(
-            new Tetris\UpdateBoard($room->id, $room, $clearAll)
+            new Tetris\UpdateBoard($room->id, $room, $clearAll, $clearGhosts)
         )->toOthers();
     }
 
     public function postSaveTrackedCells(Room $room, Request $request): JsonResponse
     {
+        if ($denied = $this->denyUnlessRoomMember($room)) {
+            return $denied;
+        }
+
         $trackedCells = json_decode($request->input('trackedCells', '[]'), true) ?: [];
 
         $isSharedMode = $room->mode === 'coop';
@@ -352,6 +407,63 @@ class TetrisMPController extends Controller
         )->toOthers();
 
         return response()->json(['message' => 'Tracked cells saved']);
+    }
+
+    public function postSaveGhostPieces(Room $room, Request $request): JsonResponse
+    {
+        if (!auth()->check()) {
+            return response()->json(['message' => 'Authentication required'], 401);
+        }
+
+        $ghostPieces = json_decode($request->input('ghostPieces', '[]'), true);
+        if (!is_array($ghostPieces)) {
+            $ghostPieces = [];
+        }
+
+        $validator = Validator::make(['ghostPieces' => $ghostPieces], [
+            'ghostPieces'            => 'array|max:500',
+            'ghostPieces.*.type'     => 'required|string|in:' . implode(',', array_merge($this->options['defaultTetriminos'], ['.'])),
+            'ghostPieces.*.rotation' => 'required|integer|min:0|max:3',
+            'ghostPieces.*.x'        => 'required|integer|min:0',
+            'ghostPieces.*.y'        => 'required|integer|min:0',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json([
+                'errors' => $validator->errors()
+            ], 422);
+        }
+
+        $userId = auth()->id();
+
+        $room->pieces()
+            ->where('section', 'ghost')
+            ->where('user_id', $userId)
+            ->delete();
+
+        if (!empty($ghostPieces)) {
+            $now = now();
+            $pieces = [];
+            foreach (array_values($ghostPieces) as $index => $ghost) {
+                $timestamp = $now->copy()->addMilliseconds($index);
+                $pieces[] = [
+                    'id'         => Str::uuid(),
+                    'room_id'    => $room->id,
+                    'user_id'    => $userId,
+                    'type'       => $ghost['type'],
+                    'rotation'   => (int) $ghost['rotation'],
+                    'x'          => (int) $ghost['x'],
+                    'y'          => (int) $ghost['y'],
+                    'section'    => 'ghost',
+                    'created_at' => $timestamp,
+                    'updated_at' => $timestamp,
+                ];
+            }
+
+            RoomPiece::insert($pieces);
+        }
+
+        return response()->json(['message' => 'Ghost pieces saved']);
     }
 
     public function postUpdatePlayer(Room $room, Request $request)

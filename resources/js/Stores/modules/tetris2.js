@@ -1,5 +1,6 @@
 import { getField, updateField } from 'vuex-map-fields';
 import { prng_alea as RNG } from 'esm-seedrandom';
+import { placeGhost, pruneGhosts, removeGhostsAt } from '@/Helpers/GhostPieces';
 
 const debug = !true;
 
@@ -28,6 +29,7 @@ const state = {
   showGridCoords: 1,
   selectedCells: [],
   trackedCells: [],
+  ghostPieces: [],
   hoverCell: { x: -1, y: -1 },
 
   colors: {
@@ -275,6 +277,12 @@ const getters = {
   getReverseHistory: (state) => {
     return [...state.history].reverse();
   },
+  getGhostCells: (state, getters) => (ghost) => {
+    return getters.getTetriminoCoords(ghost.type, ghost.rotation, ghost.x, ghost.y, true);
+  },
+  isCellGhosted: (state, getters) => (x, y) => {
+    return state.ghostPieces.some(ghost => getters.getGhostCells(ghost).some(cell => cell.x === x && cell.y === y));
+  },
 };
 
 const actions = {
@@ -309,7 +317,7 @@ const actions = {
     commit('updateField', { path: 'pieceDef', value: pieceDef });
   },
 
-  setPieceSelection({ commit }, index) {
+  setPieceSelection({ state, commit }, index) {
     if (typeof index !== 'number' || index < 0) {
       if (debug) console.error('Invalid piece selection index provided');
       return;
@@ -463,6 +471,40 @@ const actions = {
 
     commit('updateField', { path: 'selectedCells', value: selectedCells });
     commit('updateField', { path: 'trackedCells', value: trackedCells });
+
+    // any piece placed over a ghost removes that ghost
+    const ghostPieces = pruneGhosts(state.ghostPieces, newCells, getters.getGhostCells);
+    if (ghostPieces.length !== state.ghostPieces.length) {
+      commit('updateField', { path: 'ghostPieces', value: ghostPieces });
+    }
+  },
+
+  placeGhostPiece({ state, commit, getters }, ghost) {
+    if (!ghost || typeof ghost !== 'object' || !('x' in ghost) || !('y' in ghost) || !('type' in ghost)) {
+      if (debug) console.error('Invalid ghost object provided', ghost);
+      return;
+    }
+
+    const cells = getters.getGhostCells(ghost);
+    if (cells.length === 0) {
+      return;
+    }
+
+    commit('updateField', {
+      path: 'ghostPieces',
+      value: placeGhost(state.ghostPieces, ghost, cells, getters.getGhostCells),
+    });
+  },
+
+  clearGhostPieces({ commit }) {
+    commit('updateField', { path: 'ghostPieces', value: [] });
+  },
+
+  removeGhostPiecesAt({ state, commit, getters }, { x, y }) {
+    commit('updateField', {
+      path: 'ghostPieces',
+      value: removeGhostsAt(state.ghostPieces, x, y, getters.getGhostCells),
+    });
   },
 
   toggleTrackCell({ state, commit }, cell) {
@@ -637,6 +679,7 @@ const actions = {
   clearBoard({ commit, dispatch }) {
     commit('updateField', { path: 'selectedCells', value: [] });
     commit('updateField', { path: 'trackedCells', value: [] });
+    commit('updateField', { path: 'ghostPieces', value: [] });
     commit('updateField', { path: 'hoverCell', value: { x: -1, y: -1 } });
     commit('updateField', { path: 'history', value: [] });
     commit('updateField', { path: 'step', value: 0 });
@@ -670,6 +713,7 @@ const actions = {
       showGridCoords: 1,
       selectedCells: [],
       trackedCells: [],
+      ghostPieces: [],
       hoverCell: { x: -1, y: -1 },
       colors: {
         background: '#000000',

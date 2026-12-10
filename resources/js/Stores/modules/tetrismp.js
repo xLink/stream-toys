@@ -1,6 +1,7 @@
 import { getField, updateField } from 'vuex-map-fields';
 import { prng_alea as RNG } from 'esm-seedrandom';
 import PostRequest from '@/Helpers/API/PostRequest';
+import { placeGhost, pruneGhosts, removeGhostsAt, normalizeGhost } from '@/Helpers/GhostPieces';
 
 const debug = !true;
 
@@ -43,6 +44,7 @@ const state = {
   selectedHistoryId: null,
   selectedCells: [],
   trackedCells: [], 
+  ghostPieces: [],
   hoverCell: { x: -1, y: -1 },
 
   useTetrisColors: 'player',
@@ -309,6 +311,18 @@ const getters = {
   getReverseHistory: (state) => {
     return [...state.history].reverse();
   },
+
+  getGhostCells: (state, getters) => (ghost) => {
+    return getters.getTetriminoCoords(ghost.type, ghost.rotation, ghost.x, ghost.y, true);
+  },
+
+  // cells that block the current player's ghosts: in vs each player has their
+  // own board, so only their own pieces count; otherwise every piece does
+  ghostBlockingCells: (state) => {
+    if (state.mode !== 'vs') return state.selectedCells;
+    const me = state.currentPlayer?.toLowerCase();
+    return state.selectedCells.filter(cell => cell.username?.toLowerCase() === me);
+  },
 };
 
 const actions = {
@@ -409,6 +423,73 @@ const actions = {
         }
       );
     });
+  },
+
+  saveGhostPieces({ state }) {
+    if (state.readOnly || !state.uuid) {
+      return Promise.resolve();
+    }
+
+    let saveData = new FormData();
+    saveData.append('ghostPieces', JSON.stringify(state.ghostPieces));
+
+    return new Promise((resolve, reject) => {
+      PostRequest(`/tetris-mp/${state.uuid}/save-ghosts`,
+        saveData,
+        (response) => {
+          resolve(response);
+        },
+        (error) => {
+          reject(error);
+        }
+      );
+    });
+  },
+
+  setGhostPieces({ commit }, ghostPieces) {
+    commit('updateField', {
+      path: 'ghostPieces',
+      value: Array.isArray(ghostPieces) ? ghostPieces.map(normalizeGhost) : [],
+    });
+  },
+
+  placeGhostPiece({ state, commit, getters, dispatch }, ghost) {
+    if (state.readOnly) return;
+    if (!ghost || typeof ghost !== 'object' || !('x' in ghost) || !('y' in ghost) || !('type' in ghost)) {
+      if (debug) console.error('Invalid ghost object provided', ghost);
+      return;
+    }
+
+    const cells = getters.getGhostCells(ghost);
+    if (cells.length === 0) {
+      return;
+    }
+
+    commit('updateField', {
+      path: 'ghostPieces',
+      value: placeGhost(state.ghostPieces, ghost, cells, getters.getGhostCells),
+    });
+    return dispatch('saveGhostPieces');
+  },
+
+  removeGhostPiecesAt({ state, commit, getters, dispatch }, { x, y }) {
+    if (state.readOnly) return;
+    const ghostPieces = removeGhostsAt(state.ghostPieces, x, y, getters.getGhostCells);
+    if (ghostPieces.length === state.ghostPieces.length) {
+      return;
+    }
+    commit('updateField', { path: 'ghostPieces', value: ghostPieces });
+    return dispatch('saveGhostPieces');
+  },
+
+  // drop any ghost that a placed piece now intersects, and persist if anything changed
+  pruneGhostPieces({ state, commit, getters, dispatch }) {
+    const ghostPieces = pruneGhosts(state.ghostPieces, getters.ghostBlockingCells, getters.getGhostCells);
+    if (ghostPieces.length === state.ghostPieces.length) {
+      return;
+    }
+    commit('updateField', { path: 'ghostPieces', value: ghostPieces });
+    return dispatch('saveGhostPieces');
   },
 
   sendNewCell({ state }, cell) {
@@ -546,6 +627,9 @@ const actions = {
     if ('trackedCells' in data) {
       commit('updateField', { path: 'trackedCells', value: data.trackedCells });
     }
+    if ('ghostPieces' in data) {
+      dispatch('setGhostPieces', data.ghostPieces);
+    }
     if (data.showGridCoords !== undefined) commit('updateField', { path: 'showGridCoords', value: data.showGridCoords });
     if (data.cellSize !== undefined) commit('updateField', { path: 'cellSize', value: parseInt(data.cellSize) });
     if (data.cellSpacing !== undefined) commit('updateField', { path: 'cellSpacing', value: parseInt(data.cellSpacing) });
@@ -612,6 +696,7 @@ const actions = {
       }
     });
     dispatch('regeneratePieces');
+    dispatch('pruneGhostPieces');
   },
 
   setViewingPlayer({ commit }, username) {
@@ -814,6 +899,7 @@ const actions = {
   clearBoard({ commit, dispatch }) {
     commit('updateField', { path: 'selectedCells', value: [] });
     commit('updateField', { path: 'trackedCells', value: [] });
+    commit('updateField', { path: 'ghostPieces', value: [] });
     commit('updateField', { path: 'hoverCell', value: { x: -1, y: -1 } });
     commit('updateField', { path: 'history', value: [] });
     commit('updateField', { path: 'pieceSelection', value: 0 });

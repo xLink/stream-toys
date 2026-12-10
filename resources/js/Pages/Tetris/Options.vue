@@ -400,6 +400,12 @@ export default {
       this.seed = Math.floor(Math.random() * 1000000);
     },
 
+    clearGhosts() {
+      if (!this.$store.state.tetris2.ghostPieces.length) return;
+      this.$store.dispatch('tetris2/clearGhostPieces');
+      this.$store.dispatch('tetris2/saveBoard');
+    },
+
     populateSlots() {
       console.group('Populate Slots');
       for (let i = 0; i < this.availableSlots; i++) {
@@ -511,6 +517,20 @@ export default {
     seed() {
       this.$store.dispatch('tetris2/setRNG');
       this.$store.dispatch('tetris2/regeneratePieces');
+      this.clearGhosts();
+    },
+
+    // a new pokedex reshuffles the board, so ghosts would point at the wrong pokemon
+    // switching to/from tetris pieces leaves ghosts of the wrong shape on the board
+    selectionType() {
+      this.clearGhosts();
+    },
+
+    pokedex: {
+      deep: true,
+      handler() {
+        this.clearGhosts();
+      },
     },
 
     shuffleBlanks(val) {

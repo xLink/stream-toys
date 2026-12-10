@@ -82,6 +82,23 @@ class Room extends Model
                 ->toArray();
         }
 
+        // ghost pieces are always private to the user who placed them
+        if ($userId !== null) {
+            $state['ghostPieces'] = $this->pieces()
+                ->where('section', 'ghost')
+                ->where('user_id', $userId)
+                ->oldest()
+                ->get()
+                ->map(fn ($p) => [
+                    'type'     => $p->type,
+                    'rotation' => $p->rotation,
+                    'x'        => $p->x,
+                    'y'        => $p->y,
+                ])
+                ->values()
+                ->toArray();
+        }
+
         return $state;
     }
 

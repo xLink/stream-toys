@@ -3,23 +3,55 @@
   <div class="flex w-full bg-slate-800 p-2 gap-2 items-center shrink-0">
     <div
       v-if="selectionType === 'tetris'"
-      class="flex flex-row gap-2 overflow-x-auto scrollbar-thin"
+      class="flex flex-col gap-1 min-w-0"
     >
-      <Tetrimino
-        v-for="(piece, index) in displayPieceGeneration"
-        :key="index"
-        :type="piece.type"
-        :rotation="rotation === null ? piece.rotation : rotation"
-        :active="displayPieceSelection === index"
-        :pieceDef="pieceDef"
-        :colors="colors"
-        @click="!readOnly && $store.dispatch('tetrismp/setPieceSelection', index)"
-        :class="readOnly ? 'bg-slate-700 pointer-events-none' : 'bg-slate-700'"
-      />
+      <div class="flex flex-row gap-2 overflow-x-auto scrollbar-thin">
+        <Tetrimino
+          v-for="(piece, index) in displayPieceGeneration"
+          :key="index"
+          :type="piece.type"
+          :rotation="rotation === null ? piece.rotation : rotation"
+          :active="(isReadOnly || ghostSelection === null) && displayPieceSelection === index"
+          :pieceDef="pieceDef"
+          :colors="colors"
+          @click="!readOnly && selectNormalPiece(index)"
+          :class="readOnly ? 'bg-slate-700 pointer-events-none' : 'bg-slate-700'"
+        />
+      </div>
+      <div
+        v-if="!isReadOnly && showGhostPicker"
+        class="flex flex-row gap-1 items-center overflow-x-auto scrollbar-thin"
+        data-testid="ghost-picker"
+      >
+        <GhostIcon title="Ghost Pieces (Shift + 1-9)" class="text-sm opacity-50" />
+        <Tetrimino
+          v-for="(piece, index) in ghostPalette"
+          :key="'ghost-' + piece.type"
+          :type="piece.type"
+          :rotation="rotation"
+          :active="ghostSelection === index"
+          :pieceDef="pieceDef"
+          :colors="colors"
+          :title="`Ghost ${piece.type.toUpperCase()} (Shift + ${index + 1})`"
+          :data-testid="`ghost-picker-${index}`"
+          class="bg-slate-700"
+          small
+          ghost
+          @click="selectGhostPiece(index)"
+        />
+      </div>
     </div>
 
     <div class="flex flex-row text-3xl ml-auto">
       <template v-if="!readOnly">
+        <GhostIcon
+          v-if="selectionType === 'tetris'"
+          :title="(showGhostPicker ? 'Hide' : 'Show') + ' Ghost Pieces' + (ghostMode ? ' (Ghost Mode: On)' : '')"
+          class="cursor-pointer"
+          :class="{ 'opacity-50': !showGhostPicker, 'text-fuchsia-400': ghostMode }"
+          data-testid="ghost-picker-toggle"
+          @click="toggleGhostPicker"
+        />
         <RotateIcon
           title="Rotate Tetriminos"
           class="cursor-pointer"
@@ -140,7 +172,7 @@
           </div>
 
           <div v-for="(pokemon, x) in col"
-            class="flex rounded min-w-[--width] h-[--height] bg-[--backgroundColor] border border-[--borderColor] transition-all duration-200 ease-in-out"
+            class="relative flex rounded min-w-[--width] h-[--height] bg-[--backgroundColor] border border-[--borderColor] transition-all duration-200 ease-in-out"
             :key="pokemon.key"
             :class="pokemon.class"
             :style="pokemon.style"
@@ -148,13 +180,19 @@
             :data-y="y"
             :data-testid="`cell-${x}-${y}`"
             :data-pokemon="pokemon.name || ''"
+            :data-ghost="pokemon.ghost ? 'true' : null"
           >
+            <div
+              v-if="pokemon.ghost"
+              class="absolute inset-0 pointer-events-none"
+              :style="pokemon.ghost"
+            ></div>
             <img
               v-if="typeof pokemon.image !== 'undefined'"
               :src="pokemon?.image"
               :alt="pokemon?.name"
               class="w-full h-full object-contain"
-              @click="selectCell(x, y)"
+              @click="selectCell(x, y, $event)"
               @contextmenu.prevent="trackCell(x, y)"
               @mouseover="$store.dispatch('tetrismp/setHoverCell', { x: parseInt(x), y: parseInt(y) })"
             />
@@ -233,6 +271,7 @@
 <script>
 import { mapFields } from 'vuex-map-fields';
 import { mapGetters } from 'vuex';
+import { buildGhostCellMap } from '@/Helpers/GhostPieces';
 
 export default {
   name: 'MPBoard',
@@ -259,10 +298,22 @@ export default {
       search: false,
       searchText: '',
       cooldown: false,
+      ghostMode: false,
+      // index into ghostPalette; null means ghosts use the normal selected piece
+      ghostSelection: null,
+      // whether the ghost piece picker row is shown (toolbar ghost icon), remembered in localStorage
+      showGhostPicker: true,
     }
   },
 
   watch: {
+    // a picked ghost tetrimino means nothing once we're off tetris pieces
+    selectionType(val) {
+      if (val !== 'tetris') {
+        this.ghostSelection = null;
+      }
+    },
+
     'hoverCell': {
       handler() {
         this.emitInteractionState();
@@ -273,6 +324,10 @@ export default {
       this.emitInteractionState();
     },
     pieceSelection() {
+      this.emitInteractionState();
+    },
+    // keep the spectator hover outline in step when switching to or from a ghost piece
+    'activePiece.type'() {
       this.emitInteractionState();
     },
     pieceGeneration: {
@@ -287,6 +342,7 @@ export default {
   },
 
   created() {
+    this.showGhostPicker = localStorage.getItem('tetris_showGhostPicker') !== 'false';
     window.addEventListener('keydown', this.handleKeydown);
   },
 
@@ -297,7 +353,7 @@ export default {
   methods: {
     emitInteractionState() {
       const cells = this.isReadOnly ? [] : this.getTetriminoCoords(
-        this.selectedPiece.type, this.rotation, this.hoverCell.x, this.hoverCell.y
+        this.activePiece.type, this.rotation, this.hoverCell.x, this.hoverCell.y
       );
       this.$emit('hover-change', {
         x: this.hoverCell.x,
@@ -346,6 +402,11 @@ export default {
         return;
       }
 
+      if (key === 'g') {
+        this.setGhostMode(!this.ghostMode);
+        return;
+      }
+
       if (this.selectionType === 'tetris' && key === 'r') {
         this.$store.dispatch('tetrismp/rotateTetrimino');
         return;
@@ -356,14 +417,42 @@ export default {
         return;
       }
 
+      // shift + number selects a ghost piece (e.key is '!' etc. with shift held, so use e.code)
+      const digit = /^(Digit|Numpad)([0-9])$/.exec(e.code || '');
+      if (this.selectionType === 'tetris' && e.shiftKey && digit) {
+        const num = parseInt(digit[2]);
+        this.selectGhostPiece(num === 0 ? 9 : num - 1);
+        return;
+      }
+
       // ability to select the tetrimino by number key
       if (this.selectionType === 'tetris' && [1, 2, 3, 4, 5, 6, 7, 8, 9, 0].includes(parseInt(key))) {
-        if (parseInt(key) === 0) {
-          this.$store.dispatch('tetrismp/setPieceSelection', 9);
-        } else {
-          this.$store.dispatch('tetrismp/setPieceSelection', parseInt(key) - 1);
-        }
+        this.selectNormalPiece(parseInt(key) === 0 ? 9 : parseInt(key) - 1);
       }
+    },
+
+    toggleGhostPicker() {
+      this.showGhostPicker = !this.showGhostPicker;
+      localStorage.setItem('tetris_showGhostPicker', this.showGhostPicker);
+    },
+
+    setGhostMode(enabled) {
+      this.ghostMode = enabled;
+      if (!enabled) {
+        this.ghostSelection = null;
+      }
+    },
+
+    selectGhostPiece(index) {
+      if (this.isReadOnly || !this.ghostPalette[index]) return;
+      this.ghostSelection = index;
+      this.ghostMode = true;
+    },
+
+    selectNormalPiece(index) {
+      if (!this.pieceGeneration[index]) return;
+      this.$store.dispatch('tetrismp/setPieceSelection', index);
+      this.setGhostMode(false);
     },
 
     // the search input is rendered above or below the board depending on boardStatsPosition
@@ -381,8 +470,12 @@ export default {
       this.$store.dispatch('tetrismp/clearBoard');
     },
 
-    selectCell(x, y) {
+    selectCell(x, y, event = null) {
       if (this.isReadOnly) return;
+      if (this.ghostMode || event?.shiftKey) {
+        this.placeGhost(x, y);
+        return;
+      }
       if (this.cooldown) return;
       this.cooldown = true;
       setTimeout(() => { this.cooldown = false; }, 500);
@@ -407,11 +500,39 @@ export default {
       };
       this.$store.dispatch('tetrismp/increaseStep');
       this.$store.dispatch('tetrismp/addSelectedCell', cell);    
+      this.$store.dispatch('tetrismp/pruneGhostPieces');
       
       this.$store.dispatch('tetrismp/addHistory', cell);
       this.$store.dispatch('tetrismp/regeneratePieces');
       this.$store.dispatch('tetrismp/rotateTetrimino', parseInt(0));
       this.$store.dispatch('tetrismp/sendNewCell', cell);
+    },
+
+    placeGhost(x, y) {
+      if (this.getHighlightedCells.length === 0) {
+        // the piece doesn't fit here, but clicking a ghost still clears it
+        this.$store.dispatch('tetrismp/removeGhostPiecesAt', { x: parseInt(x), y: parseInt(y) });
+        return;
+      }
+
+      this.$store.dispatch('tetrismp/placeGhostPiece', {
+        type: this.selectionType === 'tetris' ? (this.activePiece?.type ?? '.') : '.',
+        rotation: this.rotation,
+        x: parseInt(x),
+        y: parseInt(y),
+      });
+    },
+
+    ghostColor(ghost) {
+      if (this.useTetrisColors === 'tetrimino') {
+        return this.pieceDef[ghost.type]?.color || this.colors.singleSelect;
+      }
+      if (this.useTetrisColors === 'player' || this.useTetrisColors === true) {
+        const me = this.currentPlayer?.toLowerCase();
+        const player = Object.values(this.players).find(p => p.username?.toLowerCase() === me);
+        return player?.color || this.caughtColor;
+      }
+      return this.colors.singleSelect;
     },
 
     trackCell(x, y) {
@@ -469,6 +590,7 @@ export default {
       'getReverseHistory',
       'getSelectedCellColor',
       'viewingUsername',
+      'getGhostCells',
     ]),
     ...mapFields('tetrismp', [
       'settings.perRow',
@@ -503,7 +625,14 @@ export default {
       'readOnly',
       'useTetrisColors',
       'colorBlanks',
+      'ghostPieces',
     ]),
+
+    // ghosts belong to the current player, so hide them when viewing someone else's board
+    ghostCellMap() {
+      if (this.isReadOnly) return new Map();
+      return buildGhostCellMap(this.ghostPieces, this.getGhostCells, this.ghostColor);
+    },
 
     caughtColor() {
       if (this.useTetrisColors === 'player' || this.useTetrisColors === true) {
@@ -567,9 +696,11 @@ export default {
         row.map((pokemon, x) => ({
           ...pokemon,
           key: [x, y].join(','),
+          ghost: this.ghostCellMap.get([x, y].join(',')) || null,
           class: {
             'border-[--hoverBorderColor]': this.getHighlightedCells.some(cell => cell.x === x && cell.y === y)
               || this.remoteHoverCells.some(cell => cell.x === x && cell.y === y),
+            'border-dashed': this.ghostMode && !this.isReadOnly,
             'opacity-30': (searchText && !(pokemon?.name ?? '').toLowerCase().includes(searchText.toLowerCase()))
               || (this.selectedHistoryId !== null && !this.historyCheck(x, y)),
           },
@@ -580,9 +711,26 @@ export default {
       );
     },
 
+    // every piece type, for the ghost picker
+    // the single block is left out: ghost mode already uses it when not playing with tetris pieces
+    ghostPalette() {
+      if (this.selectionType !== 'tetris') return [];
+      return Object.keys(this.pieceDef || {})
+        .filter(type => type !== '.')
+        .map(type => ({ type }));
+    },
+
+    // the piece under the cursor: a picked ghost piece while ghosting, otherwise the normal selection
+    activePiece() {
+      if (this.ghostMode && this.selectionType === 'tetris' && this.ghostSelection !== null && this.ghostPalette[this.ghostSelection]) {
+        return this.ghostPalette[this.ghostSelection];
+      }
+      return this.selectedPiece;
+    },
+
     getHighlightedCells() {
       if (this.isReadOnly) return [];
-      return this.getTetriminoCoords(this.selectedPiece.type, this.rotation, this.hoverCell.x, this.hoverCell.y);
+      return this.getTetriminoCoords(this.activePiece.type, this.rotation, this.hoverCell.x, this.hoverCell.y);
     },
 
     selectedCells2Html() {

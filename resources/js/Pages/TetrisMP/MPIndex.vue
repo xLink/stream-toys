@@ -270,6 +270,8 @@ export default {
         })
         .listen('Tetris\\NewCell', (event) => {
           this.$store.dispatch('tetrismp/addSelectedCell', { ...event.cell, ignoreChecks: true });
+          // another player's piece landing on one of our ghosts removes it
+          this.$store.dispatch('tetrismp/pruneGhostPieces');
           this.$store.dispatch('tetrismp/addHistory', event.cell);
           const currentPlayer = this.$store.state.tetrismp.currentPlayer;
           if (event.cell.username?.toLowerCase() === currentPlayer?.toLowerCase()) {

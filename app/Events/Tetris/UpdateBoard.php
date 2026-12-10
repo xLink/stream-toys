@@ -20,6 +20,7 @@ class UpdateBoard extends BaseRoom implements ShouldBroadcastNow
         public string $room,
         public Room $objRoom,
         public bool $clearAll = false,
+        public bool $clearGhosts = false,
     )
     {
         parent::__construct($room);
@@ -33,6 +34,10 @@ class UpdateBoard extends BaseRoom implements ShouldBroadcastNow
 
         if ($this->clearAll) {
             $state['trackedCells'] = [];
+        }
+
+        if ($this->clearAll || $this->clearGhosts) {
+            $state['ghostPieces'] = [];
         }
 
         return [

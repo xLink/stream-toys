@@ -17,6 +17,7 @@ import {
   faCog as fasCog,
   faExpand as fasExpand,
   faCompress as fasCompress,
+  faGhost,
 } from '@fortawesome/free-solid-svg-icons';
 
 import {
@@ -25,7 +26,7 @@ import {
 
 library.add(
   faRetweet, faBars, faBarsStaggered, faFloppyDisk, faArrowsRotate, fasTrash, faDiscord, fasCog,
-  fasExpand, fasCompress
+  fasExpand, fasCompress, faGhost
 );
 
 const appName = import.meta.env.VITE_APP_NAME || 'Laravel';

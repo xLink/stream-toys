@@ -48,6 +48,7 @@ Route::group(['prefix' => 'tetris-mp'], function() {
         Route::post('/add-new-cell', [Controllers\TetrisMPController::class, 'postAddNewCell'])->name('tetris-mp.room-add-new-cell');
         Route::post('/remove-last-cell', [Controllers\TetrisMPController::class, 'postRemoveLastCell'])->name('tetris-mp.room-remove-last-cell');
         Route::post('/save-tracked', [Controllers\TetrisMPController::class, 'postSaveTrackedCells'])->name('tetris-mp.room-save-tracked');
+        Route::post('/save-ghosts', [Controllers\TetrisMPController::class, 'postSaveGhostPieces'])->name('tetris-mp.room-save-ghosts');
         Route::post('/update-player', [Controllers\TetrisMPController::class, 'postUpdatePlayer'])->name('tetris-mp.room-update-player');
         Route::get('/regenerate-board', [Controllers\TetrisMPController::class, 'postRegenerateBoard'])->name('tetris-mp.room-regenerate');
         Route::post('/interaction-sync', [Controllers\TetrisMPController::class, 'postInteractionSync'])->name('tetris-mp.interaction-sync');

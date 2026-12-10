@@ -25,7 +25,9 @@
     "build": "vite build && vite build --ssr",
     "dev": "vite",
     "lint": "eslint resources/js --ext .js,.vue --ignore-path .gitignore --fix",
-    "test:e2e": "bunx playwright test"
+    "test:e2e": "bunx playwright test",
+    "test:unit": "bun test",
+    "test:coverage": "bun test --coverage"
   },
   "type": "module",
   "dependencies": {
